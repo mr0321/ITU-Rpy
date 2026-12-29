@@ -9,21 +9,23 @@ This Recommendation provides a method to estimate the radio refractive index and
 Introduction
 ************
 
-The atmospheric radio refractive index, n, can be computed by the following formula:
+The atmospheric radio refractive index, :math:`n`, can be computed by the following formula:
 
 .. math::
 
-    n &= 1 + N\cdot 10^{-6}
-   
-    N &= 77.6 \frac{P_d}{T} + 72\frac{e}{T} +3.75\cdot10^{5}\frac{e}{T^2}
-    
-where
-     * :math:`P_d` : dry atmospheric pressure (hPa)
-     * :math:`P` : total atmospheric pressure (hPa)
-     * :math:`e` : water vapour pressure (hPa)
-     * :math:`T` : absolute temperature (K)
+    n &= 1 + N \cdot 10^{-6} \\
+    N &= 77.6 \frac{P_d}{T} + 72\frac{e}{T} + 3.75 \cdot 10^{5}\frac{e}{T^2}
 
-Furthermore, in the absence of reliable local data, data on refractivity and refractivity gradients all over the world can be computed using global numerical maps provided in this recommendation.
+where:
+
+    * :math:`P_d = P - e` : dry atmospheric pressure (hPa)
+    * :math:`P` : total atmospheric pressure (hPa)
+    * :math:`e` : water vapour pressure (hPa)
+    * :math:`T` : absolute temperature (K)
+
+Furthermore, in the absence of reliable local data, refractivity and refractivity gradients worldwide can be computed using the global numerical maps provided in this recommendation.
+
+ITU-Rpy implements all online published revisions from ITU-R P.453-4 (1994-08) through ITU-R P.453-14 (2019-08). Revisions P.453-4 through P.453-10 use the historical total-pressure refractivity formula :math:`N = (77.6 / T)(P + 4810\,e / T)`, revisions P.453-4 through P.453-9 use the pressure-independent Magnus saturation vapour pressure formula, digital wet-term maps and modified refractivity are available from P.453-8 onward, and digital :math:`\Delta N_{65}` / :math:`\Delta N_1` gradient maps are available from P.453-11 onward.
 
 Module description
 ******************

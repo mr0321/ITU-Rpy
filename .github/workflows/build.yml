@@ -1,42 +1,147 @@
 # This workflow will install Python dependencies, run tests and lint with a variety of Python versions
-# For more information see: https://help.github.com/actions/language-and-framework-guides/using-python-with-github-actions
+# For more information see: https://docs.github.com/en/actions/tutorials/build-and-test-code/python
 
 name: Python package
 
 on: [push, pull_request]
 
-jobs:
-  build:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - name: Set up uv
+      uses: astral-sh/setup-uv@v5
+      with:
+        enable-cache: true
+        cache-dependency-glob: pyproject.toml
+    - name: Install lint and type-check tools
+      run: uv pip install --system ruff mypy numpy astropy matplotlib
+    - name: Lint with ruff
+      run: ruff check .
+    - name: Check formatting with ruff
+      run: ruff format --check .
+    - name: Type-check with mypy
+      run: mypy
+
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - name: Set up uv
+      uses: astral-sh/setup-uv@v5
+      with:
+        enable-cache: true
+        cache-dependency-glob: pyproject.toml
+    - name: Install package and docs dependencies
+      run: uv pip install --system -e ".[docs]"
+    - name: Build Sphinx documentation
+      run: sphinx-build -W --keep-going -b html docs docs/_build/html
+
+  build:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        python-version: ["3.9", "3.10", "3.11"]
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
 
     steps:
-    - uses: actions/checkout@v2
+    - uses: actions/checkout@v4
     - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v2
+      uses: actions/setup-python@v5
       with:
         python-version: ${{ matrix.python-version }}
+    - name: Set up uv
+      uses: astral-sh/setup-uv@v5
+      with:
+        enable-cache: true
+        cache-dependency-glob: pyproject.toml
     - name: Install dependencies
       run: |
-        python -m pip install --upgrade pip
-        pip install flake8 pytest coverage
-        if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
-    - name: Install cartopy
-      run: |
-        pip install matplotlib cartopy
-    - name: Lint with flake8
-      run: |
-        # stop the build if there are Python syntax errors or undefined names
-        flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
-        # exit-zero treats all errors as warnings. The GitHub editor is 127 chars wide
-        flake8 . --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
-    - name: Test with coverage
-      run: |
-        coverage run -m pytest
-    - name: "Upload coverage to Codecov"
-      uses: codecov/codecov-action@v1
+        uv pip install --system -e ".[dev]"
+    - name: Cache ITU-R datasets
+      uses: actions/cache@v4
       with:
+        path: ~/.cache/itur
+        key: itur-data-${{ hashFiles('itur/data_registry.py') }}
+    - name: Run tests with coverage
+      if: matrix.python-version == '3.12'
+      run: |
+        pytest -n auto --dist=worksteal --cov=itur --cov-report=xml
+    - name: Run tests
+      if: matrix.python-version != '3.12'
+      run: |
+        pytest -n auto --dist=worksteal
+    - name: Upload coverage to Codecov
+      if: matrix.python-version == '3.12'
+      uses: codecov/codecov-action@v7
+      with:
+        token: ${{ secrets.CODECOV_TOKEN }}
+        files: ./coverage.xml
         fail_ci_if_error: false
+
+  verify-dist:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Set up Python 3.12
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - name: Build wheel and sdist and verify package size
+      run: |
+        python -m pip install --upgrade pip
+        pip install build twine
+        python -m build
+        twine check dist/*
+        python - <<'EOF'
+        import tarfile
+        import zipfile
+        from pathlib import Path
+        max_bytes = 5 * 1024 * 1024
+        artifacts = list(Path("dist").glob("*"))
+        assert len(artifacts) == 2, f"Expected wheel and sdist, got {artifacts}"
+        for artifact in artifacts:
+            size = artifact.stat().st_size
+            print(f"{artifact.name}: {size / (1024 * 1024):.2f} MB")
+            assert size < max_bytes, f"{artifact.name} exceeds 5 MB limit ({size} bytes)"
+            if artifact.suffix == ".whl":
+                with zipfile.ZipFile(artifact) as zf:
+                    members = zf.namelist()
+            else:
+                with tarfile.open(artifact) as tf:
+                    members = tf.getnames()
+            forbidden = [m for m in members if m.startswith("recs/") or "/recs/" in m or m.lower().endswith(".pdf")]
+            assert not forbidden, f"{artifact.name} unexpectedly includes archived recommendations: {forbidden[:5]}"
+        EOF
+    - name: Cache ITU-R datasets
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/itur
+        key: itur-data-${{ hashFiles('itur/data_registry.py') }}
+    - name: Test installed wheel with live data-v1 download
+      run: |
+        python -m venv /tmp/itur-wheel-test
+        /tmp/itur-wheel-test/bin/pip install --upgrade pip
+        /tmp/itur-wheel-test/bin/pip install dist/*.whl
+        cd /tmp
+        ITUR_OFFLINE=1 /tmp/itur-wheel-test/bin/python -c "import itur; print('offline import ok:', itur.__version__)"
+        /tmp/itur-wheel-test/bin/python -m itur download all
+        ITUR_OFFLINE=1 /tmp/itur-wheel-test/bin/python - <<'EOF'
+        import itur
+        att = itur.atmospheric_attenuation_slant_path(42.36, -71.06, 20.0, 30.0, 1.0, 1.0)
+        assert att.value > 0
+        print("Installed wheel slant-path attenuation:", att)
+        EOF

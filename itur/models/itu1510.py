@@ -1,25 +1,22 @@
-# -*- coding: utf-8 -*-
-from __future__ import absolute_import
-from __future__ import division
-from __future__ import print_function
-
+from __future__ import annotations
 
 import numpy as np
 from astropy import units as u
 
-from itur.models.itu1144 import (bilinear_2D_interpolator,
-                                 bicubic_2D_interpolator)
-from itur.utils import (prepare_input_array, prepare_output_array,
-                        load_data_interpolator, get_input_type)
+from itur._typing import IntLike, NumberLike
+from itur.models.itu1144 import bilinear_2D_interpolator
+from itur.utils import get_input_type, load_data_interpolator, prepare_input_array, prepare_output_array, prepare_quantity
 
 
-class __ITU1510__():
-
-    """Annual mean surface temperature
+class __ITU1510__:
+    """Annual mean surface temperature.
 
     Available versions include:
-    * P.1510-0 (02/01) (Current version)
+
+       * P.1510-1 (2017-06) (Current version)
+       * P.1510-0 (2001-02) (Superseded)
     """
+
     # This is an abstract class that contains an instance to a version of the
     # ITU-R P.1510 recommendation.
 
@@ -29,8 +26,7 @@ class __ITU1510__():
         elif version == 0:
             self.instance = _ITU1510_0_()
         else:
-            raise ValueError('Version ' + str(version) + ' is not implemented'
-                             ' for the ITU-R P.1510 model.')
+            raise ValueError("Version " + str(version) + " is not implemented for the ITU-R P.1510 model.")
 
     @property
     def __version__(self):
@@ -46,19 +42,16 @@ class __ITU1510__():
 
     def surface_month_mean_temperature(self, lat, lon, m):
         # Abstract method to compute the monthly surface mean temperature
-        fcn = np.vectorize(self.instance.surface_month_mean_temperature,
-                           excluded=[0, 1], otypes=[np.ndarray])
+        fcn = np.vectorize(self.instance.surface_month_mean_temperature, excluded=[0, 1], otypes=[np.ndarray])
         return np.array(fcn(lat, lon, m).tolist())
 
 
-class _ITU1510_1_():
-
+class _ITU1510_1_:
     def __init__(self):
         self.__version__ = 1
         self.year = 2017
         self.month = 6
-        self.link = 'https://www.itu.int/rec/R-REC-P.1510/' +\
-                    'recommendation.asp?lang=en&parent=R-REC-P.1510-1-201706-I'
+        self.link = "https://www.itu.int/rec/R-REC-P.1510-1-201706-I/en"
 
         self.__months = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
         self._temperature = {}
@@ -67,14 +60,18 @@ class _ITU1510_1_():
     def temperature(self, lat, lon):
         if not self._temperature:
             self._temperature = load_data_interpolator(
-                '1510/v1_lat.npz', '1510/v1_lon.npz',
-                '1510/v1_t_annual.npz', bilinear_2D_interpolator)
+                "1510/v1_lat.npz", "1510/v1_lon.npz", "1510/v1_t_annual.npz", bilinear_2D_interpolator
+            )
 
-        lon[lon > 180] = lon[lon > 180] - 360
-        return self._temperature(
-            np.array([lat.ravel(), lon.ravel()]).T).reshape(lat.shape)
+        lon = np.where(lon > 180, lon - 360, lon)
+        return self._temperature(np.array([lat.ravel(), lon.ravel()]).T).reshape(lat.shape)
 
     def month_temperature(self, lat, lon, m):
+        if isinstance(m, (bool, np.bool_)) or not isinstance(m, (int, np.integer)):
+            raise TypeError(f"Month index m must be an integer between 1 and 12, got {m!r}.")
+        m_int = int(m)
+        if m_int not in self.__months:
+            raise ValueError(f"Month index m must be between 1 and 12, got {m!r}.")
         if not self._month_temperature:
             for _m in self.__months:
                 self._month_temperature[_m] = load_data_interpolator(
@@ -84,14 +81,13 @@ class _ITU1510_1_():
                     bilinear_2D_interpolator,
                 )
 
-        lon[lon > 180] = lon[lon > 180] - 360
-        return self._month_temperature[m](
-            np.array([lat.ravel(), lon.ravel()]).T).reshape(lat.shape)
+        lon = np.where(lon > 180, lon - 360, lon)
+        return self._month_temperature[m_int](np.array([lat.ravel(), lon.ravel()]).T).reshape(lat.shape)
 
     def surface_mean_temperature(self, lat, lon):
         """
         Method to compute the annual mean surface temperature (K) at 2 m
-        above the surface of the Earth
+        above the surface of the Earth.
         """
         return self.temperature(lat, lon)
 
@@ -99,40 +95,35 @@ class _ITU1510_1_():
         return self.month_temperature(lat, lon, m)
 
 
-class _ITU1510_0_():
-
+class _ITU1510_0_:
     def __init__(self):
         self.__version__ = 0
         self.year = 2001
         self.month = 2
-        self.link = 'https://www.itu.int/rec/R-REC-P.1510/' +\
-                    'recommendation.asp?lang=en&parent=R-REC-P.1510-0-200102-I'
+        self.link = "https://www.itu.int/rec/R-REC-P.1510-0-200102-S/en"
 
         self._temperature = {}
 
     def temperature(self, lat, lon):
         if not self._temperature:
             self._temperature = load_data_interpolator(
-                '1510/v0_lat.npz', '1510/v0_lon.npz',
-                '1510/v0_temp.npz', bicubic_2D_interpolator)
+                "1510/v0_lat.npz", "1510/v0_lon.npz", "1510/v0_temp.npz", bilinear_2D_interpolator
+            )
 
-        return self._temperature(
-            np.array([lat.ravel(), lon.ravel()]).T).reshape(lat.shape)
+        return self._temperature(np.array([lat.ravel(), lon.ravel()]).T).reshape(lat.shape)
 
     def surface_month_mean_temperature(self, lat, lon, m):
         raise NotImplementedError(
-            f"The monthly mean temperature is notimplemented in "
-            f"recomendation ITU-R P.1510-{self.__version__}"
+            f"The monthly mean temperature is not implemented in Recommendation ITU-R P.1510-{self.__version__}."
         )
 
 
 __model = __ITU1510__()
 
 
-def change_version(new_version):
+def change_version(new_version: int) -> None:
     """
     Change the version of the ITU-R P.1510 recommendation currently being used.
-
 
     This function changes the model used for the ITU-R P.1510 recommendation
     to a different version.
@@ -143,94 +134,99 @@ def change_version(new_version):
         Number of the version to use.
         Valid values are:
 
-        * 1: Activates recommendation ITU-R P.1510-1 (06/17) (Current version)
-        * 0: Activates recommendation ITU-R P.1510-0 (02/01) (Current version)
+        * 1: Activates Recommendation ITU-R P.1510-1 (2017-06) (Current version)
+        * 0: Activates Recommendation ITU-R P.1510-0 (2001-02) (Superseded)
     """
-    global __model  # noqa: F824
+    global __model
     __model = __ITU1510__(new_version)
 
 
-def get_version():
+def get_version() -> int:
     """
     Obtain the version of the ITU-R P.1510 recommendation currently being used.
 
     Returns
     -------
-    version: int
+    version : int
         Version currently being used.
     """
     return __model.__version__
 
 
-def surface_mean_temperature(lat, lon):
+def surface_mean_temperature(lat: NumberLike, lon: NumberLike) -> u.Quantity:
     """
     Annual mean surface temperature (K) at 2 m above the surface of the Earth.
 
     A method to estimate the annual mean surface temperature (K) at 2 m
-    above the surface of the Earth
-
+    above the surface of the Earth.
 
     Parameters
     ----------
     lat : number, sequence, or numpy.ndarray
-        Latitudes of the receiver points
+        Latitudes of the receiver points (deg).
     lon : number, sequence, or numpy.ndarray
-        Longitudes of the receiver points
-
+        Longitudes of the receiver points (deg).
 
     Returns
     -------
-    annual_temperature: numpy.ndarray
+    annual_temperature : Quantity
         Annual mean surface temperature (K). Same dimensions as lat and lon.
-
 
     References
     ----------
-    [1] Annual mean surface temperature:
+    [1] Mean surface temperature:
     https://www.itu.int/rec/R-REC-P.1510/en
-
     """
     type_output = get_input_type(lat)
-    lat = prepare_input_array(lat)
-    lon = prepare_input_array(lon)
-    lon = np.mod(lon, 360)
-    val = __model.surface_mean_temperature(lat, lon)
+    lat_val = prepare_quantity(lat, u.deg, "Latitude")
+    lon_val = prepare_quantity(lon, u.deg, "Longitude")
+    if np.ndim(lat_val) == 0 and np.ndim(lon_val) > 0:
+        type_output = get_input_type(lon)
+    lat_arr, lon_arr = np.broadcast_arrays(prepare_input_array(lat_val), prepare_input_array(lon_val))
+    lon_arr = np.mod(lon_arr, 360)
+    val = __model.surface_mean_temperature(lat_arr, lon_arr)
     return prepare_output_array(val, type_output) * u.Kelvin
 
 
-def surface_month_mean_temperature(lat, lon, m):
+def surface_month_mean_temperature(lat: NumberLike, lon: NumberLike, m: IntLike) -> u.Quantity:
     """
     Monthly mean surface temperature (K) at 2 m above the surface of the Earth.
 
     A method to estimate the monthly mean surface temperature (K) at 2 m
-    above the surface of the Earth
-
+    above the surface of the Earth.
 
     Parameters
     ----------
     lat : number, sequence, or numpy.ndarray
-        Latitudes of the receiver points
+        Latitudes of the receiver points (deg).
     lon : number, sequence, or numpy.ndarray
-        Longitudes of the receiver points
-    m : integer
-      Index of the month (1=Jan, 2=Feb, 3=Mar, 4=Apr, ...)
-
+        Longitudes of the receiver points (deg).
+    m : int
+        Index of the month (1=Jan, 2=Feb, ..., 12=Dec).
 
     Returns
     -------
-    monthly_temperature: numpy.ndarray
+    monthly_temperature : Quantity
         Monthly mean surface temperature (K). Same dimensions as lat and lon.
 
+    Raises
+    ------
+    TypeError
+        If ``m`` is not an integer (booleans are rejected).
+    ValueError
+        If ``m`` is an integer outside the range ``1`` to ``12``.
 
     References
     ----------
-    [1] Annual mean surface temperature:
+    [1] Mean surface temperature:
     https://www.itu.int/rec/R-REC-P.1510/en
-
     """
     type_output = get_input_type(lat)
-    lat = prepare_input_array(lat)
-    lon = prepare_input_array(lon)
-    lon = np.mod(lon, 360)
-    val = __model.surface_month_mean_temperature(lat, lon, m)
+    lat_val = prepare_quantity(lat, u.deg, "Latitude")
+    lon_val = prepare_quantity(lon, u.deg, "Longitude")
+    if np.ndim(lat_val) == 0 and np.ndim(lon_val) > 0:
+        type_output = get_input_type(lon)
+    lat_arr, lon_arr = np.broadcast_arrays(prepare_input_array(lat_val), prepare_input_array(lon_val))
+    lon_arr = np.mod(lon_arr, 360)
+    val = __model.surface_month_mean_temperature(lat_arr, lon_arr, m)
     return prepare_output_array(val, type_output) * u.Kelvin
